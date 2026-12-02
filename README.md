@@ -25,7 +25,11 @@ Viajante (TSP) em dois mapas fixos:
 - Diferencia, no painel e no grafo, a **ordem de visita** do **trajeto físico**
   percorrido pelas arestas. O trajeto pode usar cidades intermediárias nos dois
   mapas.
-- Mostra progresso, tempo, custo total e a rota final destacada com setas.
+- Mostra progresso, tempo da demonstração, custo total e a rota final em preto.
+- Usa uma composição clara e monocromática, com Poppins, mapa ocupando cerca
+  de 70% da largura, painel de cálculos à direita e faixa de visitas abaixo.
+- Move um marcador pelas arestas e sincroniza cada chegada com a numeração
+  no mapa e a cidade ativa na faixa de visitas. O histórico destaca o cálculo atual.
 
 ## Como executar
 
@@ -51,12 +55,15 @@ No Windows (PowerShell), ative o ambiente com:
 
 ## Como usar
 
-1. Escolha o mapa no seletor do topo: **Força bruta (5)** ou **Dijkstra (18)**.
+1. Escolha o mapa no seletor do topo: **5 vértices · Força bruta** ou **18 vértices · Dijkstra**.
 2. Clique em uma cidade do grafo para definir o ponto de partida.
-3. Clique em **Iniciar execução** ou pressione **ESPAÇO**.
-4. Acompanhe as barras de progresso, a rota em construção e o custo parcial.
-5. Ao terminar, a melhor rota aparece em verde, com a ordem de visita nos selos
-   roxos e o trajeto físico destacado por setas.
+3. Clique em **Executar** ou pressione **ESPAÇO**.
+4. Acompanhe o marcador no mapa, a cidade ativa na faixa inferior e os cálculos
+   recentes no painel. Cada rota da força bruta é percorrida antes da próxima.
+5. Ao terminar, o trajeto final fica em preto e o custo total permanece no topo
+   do painel. A faixa registra todas as passagens físicas, incluindo cidades
+   intermediárias e o retorno ao início. O selo de cada cidade mostra sua passagem
+   mais recente na faixa.
 6. Use **Reiniciar** para limpar o resultado mantendo o mapa e o início atuais.
 7. Pressione **ESC** para encerrar o programa.
 

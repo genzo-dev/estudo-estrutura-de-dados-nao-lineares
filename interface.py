@@ -1,3 +1,5 @@
+"""Demonstração do caixeiro: cálculo, percurso e visitas no mesmo ritmo."""
+
 import math
 import queue
 import threading
@@ -10,177 +12,75 @@ import pygame
 import maps
 from tsp import solve_tsp_brute_force_metric, solve_tsp_dijkstra
 
-BACKGROUND = (8, 8, 8)
-HEADER = (14, 14, 14)
-PANEL = (18, 18, 18)
-CARD = (24, 24, 24)
-BORDER = (64, 64, 64)
-
-TEXT = (247, 247, 247)
-MUTED = (176, 176, 176)
-FAINT = (120, 120, 120)
-
-# Tonal aliases preserve each algorithm state without adding color.
-BLUE = (244, 244, 244)
-BLUE_DIM = (64, 64, 64)
-GREEN = (255, 255, 255)
-GREEN_DIM = (88, 88, 88)
-YELLOW = (208, 208, 208)
-YELLOW_DIM = (76, 76, 76)
-PURPLE = (180, 180, 180)
-RED = (255, 255, 255)
-EDGE = (108, 108, 108)
-
-NODE_FILL = (32, 32, 32)
-NODE_BORDER = (184, 184, 184)
-
+BACKGROUND = (245, 245, 245)
+WHITE = (255, 255, 255)
+TEXT = (23, 23, 23)
+MUTED = (105, 105, 105)
+FAINT = (154, 154, 154)
+BORDER = (217, 217, 217)
+ACTIVE = (239, 239, 239)
+EDGE = (209, 209, 209)
 BASE_WIDTH, BASE_HEIGHT = 1440, 950
-WIDTH, HEIGHT = BASE_WIDTH, BASE_HEIGHT
-HEADER_H = 86
-
-PANEL_X = 916
-PANEL_Y = 106
-PANEL_WIDTH = 500
-PANEL_HEIGHT = 812
-PAD = 26
-CONTENT_X = PANEL_X + PAD
-CONTENT_WIDTH = PANEL_WIDTH - 2 * PAD
-
-GRAPH_CENTER = (455, 505)
-LEGEND_Y = HEIGHT - 44
 
 MAP_CONFIG = {
     "brute_force": {
         "title": "Mapa de 5 vértices",
-        "subtitle": "Força bruta nas permutações + caminhos mínimos por busca exaustiva",
-        "control": "Força bruta (5)",
+        "control": "5 vértices · Força bruta",
+        "subtitle": "24 ordens possíveis · caminhos mínimos por busca exaustiva",
         "loader": maps.brute_force_map,
-        "max_size": (600, 500),
-        "node_radius": 28,
-        "node_font": 22,
-        "edge_font": 15,
-        "badge_radius": 14,
-        "badge_font": 12,
-        "route_label": "Trajeto físico (caminhos mínimos)",
+        "node_radius": 26,
     },
     "dijkstra": {
         "title": "Mapa de 18 vértices",
-        "subtitle": "Resolução exclusiva com Dijkstra (17! inviável por força bruta)",
-        "control": "Dijkstra (18)",
+        "control": "18 vértices · Dijkstra",
+        "subtitle": "Vizinho mais próximo por Dijkstra · sem garantia de ótimo",
         "loader": maps.dijkstra_map,
-        "max_size": (800, 610),
-        "node_radius": 16,
-        "node_font": 13,
-        "edge_font": 10,
-        "badge_radius": 9,
-        "badge_font": 9,
-        "route_label": "Trajeto mínimo (Dijkstra)",
+        "node_radius": 18,
     },
 }
 
 
-def load_font(size, bold=False, weight=None):
-    weight = weight or (700 if bold else 400)
-    font_files = {
-        400: "Poppins-Regular.ttf",
-        500: "Poppins-Medium.ttf",
-        600: "Poppins-SemiBold.ttf",
-        700: "Poppins-Bold.ttf",
-    }
-    font_path = Path(__file__).resolve().parent / "assets" / "fonts" / font_files[weight]
-    if font_path.exists():
-        return pygame.font.Font(str(font_path), size)
+def load_font(size, weight=400):
+    names = {400: "Regular", 500: "Medium", 600: "SemiBold"}
+    path = Path(__file__).resolve().parent / "assets" / "fonts" / f"Poppins-{names[weight]}.ttf"
+    if path.exists():
+        return pygame.font.Font(str(path), size)
     return pygame.font.SysFont("sans", size, bold=weight >= 600)
 
 
 def draw_text(surface, text, font, color, pos, anchor="topleft"):
-    image = font.render(text, True, color)
+    image = font.render(str(text), True, color)
     rect = image.get_rect(**{anchor: pos})
     surface.blit(image, rect)
     return rect
 
 
-def draw_card(surface, rect, color=CARD, border=True, border_color=BORDER):
-    rect = pygame.Rect(rect)
+def draw_card(surface, rect, color=WHITE, border=True):
     pygame.draw.rect(surface, color, rect)
     if border:
-        pygame.draw.rect(surface, border_color, rect, width=1)
-
-
-def draw_glass(surface, rect, fill, alpha, border, highlight=True):
-    rect = pygame.Rect(rect)
-    glass = pygame.Surface(rect.size, pygame.SRCALPHA)
-    glass.fill((*fill, alpha))
-    surface.blit(glass, rect.topleft)
-    pygame.draw.rect(surface, border, rect, width=1)
-    if highlight and rect.width > 2:
-        pygame.draw.line(
-            surface,
-            (255, 255, 255),
-            (rect.x + 1, rect.y + 1),
-            (rect.right - 2, rect.y + 1),
-            1,
-        )
-
-
-def draw_progress_bar(surface, x, y, width, height, progress, color):
-    progress = max(0.0, min(1.0, progress))
-    track = pygame.Rect(x, y, width, height)
-    pygame.draw.rect(surface, (46, 46, 46), track)
-    fill_width = int(width * progress)
-    if fill_width >= height:
-        fill = pygame.Rect(x, y, fill_width, height)
-        pygame.draw.rect(surface, color, fill)
-    elif fill_width > 0:
-        pygame.draw.rect(surface, color, (x, y, height, height))
+        pygame.draw.rect(surface, BORDER, rect, 1)
 
 
 def wrap_text(text, font, max_width):
-    words = text.split(" ")
     lines, current = [], ""
-    for word in words:
-        candidate = (current + " " + word).strip()
-        if font.size(candidate)[0] <= max_width or not current:
-            current = candidate
-        else:
+    for word in text.split():
+        candidate = f"{current} {word}".strip()
+        if current and font.size(candidate)[0] > max_width:
             lines.append(current)
             current = word
-    if current:
-        lines.append(current)
-    return lines or [""]
-
-
-def wrap_route(route, font, max_width):
-    if not route:
-        return []
-    lines, current = [], route[0]
-    for vertex in route[1:]:
-        candidate = current + " > " + vertex
-        if font.size(candidate)[0] <= max_width:
-            current = candidate
         else:
-            lines.append(current + " >")
-            current = vertex
-    lines.append(current)
-    return lines
+            current = candidate
+    return lines + [current]
 
 
 def fit_positions(raw_positions, center, max_width, max_height):
-    xs = [x for x, _ in raw_positions.values()]
-    ys = [y for _, y in raw_positions.values()]
-    width = max(xs) - min(xs) or 1
-    height = max(ys) - min(ys) or 1
+    xs, ys = zip(*raw_positions.values())
+    width, height = max(xs) - min(xs) or 1, max(ys) - min(ys) or 1
     scale = min(max_width / width, max_height / height)
-    offset_x, offset_y = min(xs), min(ys)
-    used_width, used_height = width * scale, height * scale
-    left = center[0] - used_width / 2
-    top = center[1] - used_height / 2
     return {
-        vertex: (
-            int(round(left + (x - offset_x) * scale)),
-            int(round(top + (y - offset_y) * scale)),
-        )
-        for vertex, (x, y) in raw_positions.items()
+        v: (round(center[0] + (x - (min(xs) + max(xs)) / 2) * scale),
+            round(center[1] + (y - (min(ys) + max(ys)) / 2) * scale))
+        for v, (x, y) in raw_positions.items()
     }
 
 
@@ -188,232 +88,130 @@ def route_edges(route):
     return {tuple(sorted((a, b))) for a, b in pairwise(route)}
 
 
-class Button:
-    def __init__(self, rect, label, kind="secondary"):
-        self.rect = pygame.Rect(rect)
-        self.label = label
-        self.kind = kind
-        self.hovered = False
-        self.enabled = True
+def cost_text(value):
+    return "—" if value is None else f"{value:g}"
 
-    def update(self, mouse_pos, enabled=True):
+
+class Button:
+    def __init__(self, rect, label, primary=False):
+        self.rect = pygame.Rect(rect)
+        self.label, self.primary = label, primary
+        self.enabled, self.hovered = True, False
+
+    def update(self, pos, enabled=True):
         self.enabled = enabled
-        self.hovered = enabled and self.rect.collidepoint(mouse_pos)
+        self.hovered = enabled and self.rect.collidepoint(pos)
 
     def clicked(self, event, pos=None):
-        if not (
-            self.enabled
-            and event.type == pygame.MOUSEBUTTONDOWN
-            and event.button == 1
-        ):
-            return False
-        point = pos if pos is not None else event.pos
-        return self.rect.collidepoint(point)
-
-    def colors(self):
-        if not self.enabled:
-            return (40, 40, 40), (84, 84, 84), FAINT
-        if self.kind == "primary":
-            return (250, 250, 250), (255, 255, 255), BACKGROUND
-        if self.kind == "ghost":
-            return (100, 100, 100), (204, 204, 204), TEXT
-        return (76, 76, 76), (180, 180, 180), TEXT
+        return (self.enabled and event.type == pygame.MOUSEBUTTONDOWN
+                and event.button == 1 and self.rect.collidepoint(pos or event.pos))
 
     def draw(self, screen, font):
-        bg, border, fg = self.colors()
+        bg = TEXT if self.primary else WHITE
+        fg = WHITE if self.primary else TEXT
         if not self.enabled:
-            alpha = 48
-        elif self.kind == "primary":
-            alpha = 225 if not self.hovered else 246
-        else:
-            alpha = 96 if not self.hovered else 142
-        draw_glass(screen, self.rect, bg, alpha, border, highlight=self.enabled)
-        if self.kind == "primary" and self.label == "Iniciar execução":
-            label_width = font.size(self.label)[0]
-            start_x = self.rect.centerx - (label_width + 22) // 2
-            pygame.draw.polygon(
-                screen,
-                fg,
-                [
-                    (start_x, self.rect.centery - 6),
-                    (start_x, self.rect.centery + 6),
-                    (start_x + 10, self.rect.centery),
-                ],
-            )
-            draw_text(screen, self.label, font, fg, (start_x + 20, self.rect.centery), "midleft")
-        else:
-            draw_text(screen, self.label, font, fg, self.rect.center, anchor="center")
+            bg, fg = BORDER, MUTED
+        elif self.hovered:
+            bg = (55, 55, 55) if self.primary else ACTIVE
+        draw_card(screen, self.rect, bg)
+        draw_text(screen, self.label, font, fg, self.rect.center, "center")
 
 
 class SegmentedControl:
-    def __init__(self, rect, options, active=None):
+    def __init__(self, rect):
         self.rect = pygame.Rect(rect)
-        self.options = options
-        self.active = active if active is not None else options[0][0]
-        self.hovered_index = None
+        self.active = "brute_force"
+        self.hovered = None
+        self.options = list(MAP_CONFIG)
 
-    def _index_at(self, pos):
-        if not self.rect.collidepoint(pos):
-            return None
-        seg_w = self.rect.width / len(self.options)
-        index = int((pos[0] - self.rect.x) / seg_w)
-        return max(0, min(len(self.options) - 1, index))
+    def segment(self, index):
+        return pygame.Rect(self.rect.x + index * self.rect.w // 2,
+                           self.rect.y, self.rect.w // 2, self.rect.h)
 
-    def update(self, mouse_pos, enabled=True):
-        self.hovered_index = self._index_at(mouse_pos) if enabled else None
+    def update(self, pos, enabled=True):
+        self.hovered = next((i for i in range(2) if enabled and self.segment(i).collidepoint(pos)), None)
 
-    def clicked(self, event, pos=None):
+    def clicked(self, event, pos):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            point = pos if pos is not None else event.pos
-            index = self._index_at(point)
-            if index is not None:
-                return self.options[index][0]
+            return next((key for i, key in enumerate(self.options) if self.segment(i).collidepoint(pos)), None)
         return None
 
     def draw(self, screen, font):
-        draw_card(screen, self.rect, (22, 22, 22), border=True)
-        seg_w = self.rect.width / len(self.options)
-        for index, (value, label) in enumerate(self.options):
-            seg = pygame.Rect(
-                int(self.rect.x + index * seg_w) + 3,
-                self.rect.y + 3,
-                int(seg_w) - 6,
-                self.rect.height - 6,
-            )
-            if value == self.active:
-                draw_glass(screen, seg, (248, 248, 248), 226, TEXT)
-                fg = BACKGROUND
-            elif self.hovered_index == index:
-                draw_glass(screen, seg, (150, 150, 150), 70, BORDER)
-                fg = TEXT
-            else:
-                fg = MUTED
-            draw_text(screen, label, font, fg, seg.center, anchor="center")
+        for i, key in enumerate(self.options):
+            selected = key == self.active
+            draw_card(screen, self.segment(i), TEXT if selected else ACTIVE if i == self.hovered else WHITE)
+            draw_text(screen, MAP_CONFIG[key]["control"], font, WHITE if selected else TEXT,
+                      self.segment(i).center, "center")
 
 
 class App:
     def __init__(self, fullscreen=True, size=None):
         pygame.init()
-        pygame.display.set_caption("Caixeiro Viajante — Força Bruta x Dijkstra")
+        pygame.display.set_caption("Problema do Caixeiro Viajante")
         if size is None:
-            if fullscreen:
-                info = pygame.display.Info()
-                size = (info.current_w or BASE_WIDTH, info.current_h or BASE_HEIGHT)
-            else:
-                size = (BASE_WIDTH, BASE_HEIGHT)
-        flags = pygame.FULLSCREEN if fullscreen else 0
-        self.display = pygame.display.set_mode(size, flags)
-        display_width, display_height = self.display.get_size()
-        virtual_height = BASE_HEIGHT
-        virtual_width = max(1, round(virtual_height * display_width / display_height))
-        self._configure_layout(virtual_width, virtual_height)
-        self.screen = pygame.Surface((WIDTH, HEIGHT))
+            info = pygame.display.Info()
+            size = (info.current_w, info.current_h) if fullscreen else (BASE_WIDTH, BASE_HEIGHT)
+        self.display = pygame.display.set_mode(size, pygame.FULLSCREEN if fullscreen else 0)
+        # Preserve legibility on narrow displays by fitting the full composition.
+        self.height = BASE_HEIGHT
+        self.width = max(1200, round(self.height * size[0] / size[1]))
+        self.screen = pygame.Surface((self.width, self.height))
         self.clock = pygame.time.Clock()
-
-        self.font_title = load_font(34, weight=700)
-        self.font_subtitle = load_font(15, weight=400)
-        self.font_section = load_font(16, weight=600)
-        self.font_body = load_font(16, weight=400)
-        self.font_small = load_font(14, weight=500)
-        self.font_tiny = load_font(12, weight=400)
-        self.font_micro = load_font(10, weight=400)
-        self.font_metric_value = load_font(21, weight=600)
-        self.font_cost = load_font(31, weight=700)
-        self.font_badge = load_font(13, weight=600)
-
+        self.font_title = load_font(30, 600)
+        self.font_section = load_font(17, 600)
+        self.font_body = load_font(15)
+        self.font_small = load_font(13)
+        self.font_tiny = load_font(11)
+        self.font_medium = load_font(14, 500)
+        self.font_value = load_font(34, 600)
+        self.font_tab = load_font(14, 600)
+        gap, margin = 20, 24
+        available = self.width - 2 * margin - gap
+        panel_width = max(330, round(available * .30))
+        map_width = available - panel_width
+        self.map_rect = pygame.Rect(margin, 150, map_width, 574)
+        self.visits_rect = pygame.Rect(margin, 744, map_width, 158)
+        self.panel_rect = pygame.Rect(self.map_rect.right + gap, 150, panel_width, 752)
+        self.content_x = self.panel_rect.x + 22
+        self.content_width = panel_width - 44
+        self.map_control = SegmentedControl((24, 88, min(590, map_width), 42))
+        self.play_button = Button((self.content_x, 299, self.content_width - 106, 46), "Executar", True)
+        self.reset_button = Button((self.play_button.rect.right + 10, 299, 96, 46), "Reiniciar")
+        self.buttons = [self.play_button, self.reset_button]
         self.updates = queue.Queue()
-        self.running = False
-
-        self._build_controls()
         self.load_map("brute_force")
 
-    def _configure_layout(self, virtual_width, virtual_height):
-        global WIDTH, HEIGHT, HEADER_H, PANEL_X, PANEL_Y, PANEL_WIDTH
-        global PANEL_HEIGHT, PAD, CONTENT_X, CONTENT_WIDTH, GRAPH_CENTER, LEGEND_Y
-
-        WIDTH = virtual_width
-        HEIGHT = virtual_height
-        HEADER_H = 86
-        PANEL_Y = 106
-        PANEL_HEIGHT = 812
-        PANEL_WIDTH = int(max(500, min(620, WIDTH * 0.35)))
-        PANEL_X = WIDTH - PANEL_WIDTH - 24
-        PAD = 26
-        CONTENT_X = PANEL_X + PAD
-        CONTENT_WIDTH = PANEL_WIDTH - 2 * PAD
-        GRAPH_CENTER = (PANEL_X // 2, 505)
-        LEGEND_Y = HEIGHT - 44
-
-    def to_virtual(self, pos):
-        display_width, display_height = self.display.get_size()
-        return (
-            int(pos[0] * WIDTH / display_width),
-            int(pos[1] * HEIGHT / display_height),
-        )
-
-    def _build_controls(self):
-        control_width = int(max(380, min(470, WIDTH * 0.27)))
-        control_x = WIDTH // 2 - control_width // 2
-        self.map_control = SegmentedControl(
-            (control_x, 23, control_width, 40),
-            [
-                ("brute_force", MAP_CONFIG["brute_force"]["control"]),
-                ("dijkstra", MAP_CONFIG["dijkstra"]["control"]),
-            ],
-            active="brute_force",
-        )
-        self.play_button = Button((CONTENT_X, 232, CONTENT_WIDTH, 54), "Iniciar execução", "primary")
-        self.reset_button = Button((CONTENT_X, 298, CONTENT_WIDTH, 44), "Reiniciar", "ghost")
-        self.buttons = [self.play_button, self.reset_button]
-
     def load_map(self, name):
-        config = MAP_CONFIG[name]
-        self.map_name = name
-        self.config = config
-        self.vertices, self.graph, raw_positions = config["loader"](scaled_positions=False)
-        max_width = min(config["max_size"][0], max(220, PANEL_X - 120))
-        max_height = min(config["max_size"][1], max(220, HEIGHT - HEADER_H - 170))
-        self.positions = fit_positions(
-            raw_positions, GRAPH_CENTER, max_width, max_height
-        )
-        self.node_radius = config["node_radius"]
-        self.font_node = load_font(config["node_font"], bold=True)
-        self.font_edge = load_font(config["edge_font"], bold=True)
-        self.font_order = load_font(config["badge_font"], bold=True)
-        self.badge_radius = config["badge_radius"]
+        self.map_name, self.config = name, MAP_CONFIG[name]
+        self.vertices, self.graph, raw = self.config["loader"](scaled_positions=False)
+        self.node_radius = self.config["node_radius"]
+        self.positions = fit_positions(raw, (self.map_rect.centerx, self.map_rect.centery + 20),
+                                       self.map_rect.w - 120, self.map_rect.h - 172)
+        self.font_node = load_font(20 if name == "brute_force" else 13, 500)
+        self.font_node_active = load_font(20 if name == "brute_force" else 13, 600)
+        self.font_edge = load_font(14 if name == "brute_force" else 12, 500)
         self.start = self.vertices[0]
         self.map_control.active = name
         self.reset_result()
 
     def reset_result(self):
-        self.phase = "idle"
-        self.running = False
-        self.status = (
-            "Mapa pronto. Clique em Iniciar execução."
-            if self.map_name == "brute_force"
-            else "Mapa pronto. O Dijkstra montará a rota passo a passo."
-        )
-        self.status_color = MUTED
-        self.progress = 0.0
-        self.dijkstra_progress = 0.0
-        self.tour_progress = 0.0
-        self.evaluated = 0
-        self.total = 0
-        self.elapsed = 0.0
-        self.dijkstra_time = 0.0
-        self.shortest_path_time = 0.0
-        self.current_route = []
-        self.current_cost = None
-        self.current_edges = set()
-        self.best_route = None
-        self.best_cost = None
-        self.best_edges = set()
-        self.expanded_route = []
-        self.path_edges = set()
-        self.visited_order = {}
+        self.running, self.phase = False, "idle"
         self.result = None
-        self.current_origin = None
+        self.best_route, self.best_cost = [], None
+        self.current_route, self.current_cost = [], None
+        self.travel_route = [self.start]
+        self.arrived_index = 0
+        self.segment_fraction = 0.0
+        self.animation_at = None
+        self.ready_at = 0.0
+        self.pending_result = None
+        self.history = []
+        self.evaluated, self.total = 0, 0
+        self.elapsed = 0.0
         self.started_at = None
+        self.status = "Escolha a cidade inicial no mapa e execute."
+        self.step_detail = "Os cálculos aparecerão aqui durante a execução."
+        self.updates = queue.Queue()
 
     def start_run(self):
         if self.running:
@@ -421,650 +219,300 @@ class App:
         self.reset_result()
         self.running = True
         self.started_at = time.perf_counter()
-        if self.map_name == "brute_force":
-            self.phase = "brute"
-            self.status = "Testando todas as permutações por força bruta..."
-            self.status_color = YELLOW
-        else:
-            self.phase = "dijkstra"
-            self.status = f"Dijkstra a partir da cidade {self.start}..."
-            self.status_color = BLUE
+        self.phase = "calculating"
+        self.status = "Preparando os caminhos mínimos…"
         threading.Thread(target=self._compute, daemon=True).start()
 
     def _compute(self):
-        if self.map_name == "brute_force":
-            self._compute_brute_force()
-        else:
-            self._compute_dijkstra()
+        try:
+            if self.map_name == "brute_force":
+                result = solve_tsp_brute_force_metric(
+                    self.vertices, self.graph, start=self.start,
+                    progress_callback=lambda state: self.updates.put(("brute", state)))
+            else:
+                result = solve_tsp_dijkstra(
+                    self.graph, self.vertices, start=self.start,
+                    step_callback=lambda state: self.updates.put(("dijkstra", state)))
+            self.updates.put(("finished", result))
+        except Exception as error:
+            self.updates.put(("error", str(error)))
 
-    def _compute_brute_force(self):
-        def on_progress(state):
-            self.updates.put(("brute_progress", state))
-            time.sleep(0.1)
+    def animate_route(self, route, preserve=False):
+        old_index = self.arrived_index if preserve else 0
+        self.travel_route = list(route) or [self.start]
+        self.arrived_index = min(old_index, len(self.travel_route) - 1)
+        self.segment_fraction = 0.0
+        self.animation_at = time.perf_counter() if self.arrived_index < len(self.travel_route) - 1 else None
+        self.ready_at = time.perf_counter() + .35
 
-        result = solve_tsp_brute_force_metric(
-            self.vertices,
-            self.graph,
-            start=self.start,
-            progress_callback=on_progress,
-            progress_every=1,
-        )
-        self.updates.put(("finished", result))
-
-    def _compute_dijkstra(self):
-        def on_step(state):
-            self.updates.put(("dijkstra_step", state))
-            time.sleep(0.11)
-
-        result = solve_tsp_dijkstra(
-            self.graph,
-            self.vertices,
-            start=self.start,
-            step_callback=on_step,
-        )
-        self.updates.put(("finished", result))
+    def update_animation(self):
+        if self.animation_at is None:
+            return
+        duration = .23 if self.map_name == "brute_force" and self.phase != "final_route" else .48
+        progress = (time.perf_counter() - self.animation_at) / duration
+        while progress >= 1 and self.arrived_index < len(self.travel_route) - 1:
+            self.arrived_index += 1
+            self.animation_at += duration
+            progress -= 1
+        self.segment_fraction = max(0, min(1, progress))
+        if self.arrived_index == len(self.travel_route) - 1:
+            self.animation_at = None
+            self.segment_fraction = 0.0
+            self.ready_at = time.perf_counter() + .35
 
     def process_updates(self):
-        while True:
-            try:
-                update = self.updates.get_nowait()
-            except queue.Empty:
-                break
-
-            kind = update[0]
-            if kind == "brute_progress":
-                self._apply_brute_progress(update[1])
-            elif kind == "dijkstra_step":
-                self._apply_dijkstra_step(update[1])
-            elif kind == "finished":
-                self._apply_finished(update[1])
-
-    def _apply_brute_progress(self, state):
-        self.phase = "brute"
-        self.evaluated = state["evaluated"]
-        self.total = state["total"]
-        self.progress = self.evaluated / self.total if self.total else 0.0
-        current_expanded = state.get("current_expanded") or []
-        self.current_route = state["current_route"] if state["current_valid"] else []
-        self.current_cost = state["current_cost"]
-        self.current_edges = route_edges(current_expanded)
-        if state["best_route"]:
-            self.best_route = state["best_route"]
-            self.best_cost = state["best_cost"]
-            self.expanded_route = state.get("best_expanded") or list(self.best_route)
-            self.best_edges = route_edges(self.expanded_route)
-
-        route_text = " > ".join(self.current_route)
-        if state["current_valid"]:
-            self.status = (
-                f"Testando {self.evaluated}/{self.total}: {route_text} "
-                f"(custo {state['current_cost']})"
-            )
-            expanded_text = " > ".join(current_expanded)
-            if expanded_text != route_text:
-                self.status += f" · trajeto {expanded_text}"
-            self.status_color = YELLOW
-        else:
-            self.status = (
-                f"Testando {self.evaluated}/{self.total}: rota inválida "
-                f"(falta aresta direta)"
-            )
-            self.status_color = RED
-
-    def _apply_dijkstra_step(self, state):
-        self.phase = "dijkstra"
-        self.current_origin = state["origin"]
-        self.expanded_route = state["expanded"]
-        self.path_edges = route_edges(self.expanded_route)
-        self.current_cost = state["cost"]
-        self.dijkstra_time = state["dijkstra_time"]
-        self.evaluated = state["step"]
-        self.total = state["total"]
-        self.dijkstra_progress = state["step"] / state["total"]
-        self.tour_progress = state["step"] / state["total"]
-        self.visited_order = {}
-        for index, vertex in enumerate(state["tour"]):
-            self.visited_order.setdefault(vertex, index + 1)
-        self.status = (
-            f"Dijkstra de {state['origin']} > {state['target']}: "
-            f"caminho mínimo encontrado (parcial {state['cost']})"
-        )
-        self.status_color = BLUE
+        self.update_animation()
+        if self.animation_at is not None or time.perf_counter() < self.ready_at:
+            return
+        if self.pending_result is not None:
+            self._apply_finished(self.pending_result)
+            self.pending_result = None
+            return
+        try:
+            kind, state = self.updates.get_nowait()
+        except queue.Empty:
+            return
+        if kind == "brute":
+            self.phase = "brute"
+            self.evaluated, self.total = state["evaluated"], state["total"]
+            self.current_route, self.current_cost = state["current_route"], state["current_cost"]
+            self.best_route, self.best_cost = state["best_route"] or [], state["best_cost"]
+            self.status = f"Rota em análise · {self.evaluated} de {self.total}"
+            self.step_detail = " > ".join(self.current_route)
+            self.history.append((self.step_detail, self.current_cost))
+            self.animate_route(state["current_expanded"])
+        elif kind == "dijkstra":
+            self.phase = "dijkstra"
+            self.evaluated, self.total = state["step"], state["total"]
+            previous_cost = self.current_cost or 0
+            self.current_cost = state["cost"]
+            self.current_route = state["tour"]
+            self.status = f"Dijkstra · cidade {state['origin']} > {state['target']}"
+            self.step_detail = f"Menor distância: {cost_text(self.current_cost - previous_cost)} · acompanhando o caminho mínimo."
+            self.history.append((f"{state['origin']} > {state['target']} · distância", self.current_cost - previous_cost))
+            self.animate_route(state["expanded"], preserve=True)
+        elif kind == "finished":
+            # Show the selected final route, including the trip back to the start.
+            if self.travel_route != state["expanded"]:
+                self.pending_result = state
+                self.phase = "final_route"
+                self.status = "Percorrendo a melhor rota encontrada"
+                self.current_route = state["route"]
+                self.current_cost = state["cost"]
+                self.step_detail = " > ".join(state["route"])
+                self.animate_route(state["expanded"])
+            else:
+                self._apply_finished(state)
+        elif kind == "error":
+            self.running, self.phase = False, "error"
+            self.status, self.step_detail = "Não foi possível concluir", state
 
     def _apply_finished(self, result):
         self.result = result
-        self.running = False
-        self.phase = "done"
-        self.elapsed = result.get("elapsed", 0.0)
-        self.best_route = result.get("route") or []
-        self.best_cost = result.get("cost")
-        self.current_route = []
-        self.current_edges = set()
-        self.expanded_route = result.get("expanded") or list(self.best_route)
-        self.path_edges = route_edges(self.expanded_route)
-        self.best_edges = set(self.path_edges)
-        self.evaluated = result.get("evaluated", 0)
-        self.total = result.get("total", 0)
-        self.progress = 1.0
-        self.dijkstra_progress = 1.0 if self.map_name == "dijkstra" else 0.0
-        self.tour_progress = 1.0 if self.map_name == "dijkstra" else 0.0
-        self.dijkstra_time = result.get("dijkstra_time", 0.0)
-        self.shortest_path_time = result.get("shortest_path_time", 0.0)
-        self.visited_order = {}
-        for index, vertex in enumerate(self.best_route):
-            self.visited_order.setdefault(vertex, index + 1)
-        self.status = "Concluído! A rota calculada está destacada no grafo."
-        self.status_color = GREEN
+        self.running, self.phase = False, "done"
+        self.best_route, self.best_cost = result["route"], result["cost"]
+        self.current_cost = result["cost"]
+        self.elapsed = time.perf_counter() - self.started_at if self.started_at else 0
+        self.status = "Concluído · retorno à cidade inicial"
+        self.step_detail = ("Menor custo entre as 24 ordens avaliadas." if self.map_name == "brute_force"
+                            else "Rota pelo vizinho mais próximo. O ótimo não é garantido.")
+
+    def to_virtual(self, pos):
+        w, h = self.display.get_size()
+        return round(pos[0] * self.width / w), round(pos[1] * self.height / h)
 
     def node_at(self, pos):
-        for vertex in self.vertices:
-            x, y = self.positions[vertex]
-            radius = self.node_radius + 6
-            if (pos[0] - x) ** 2 + (pos[1] - y) ** 2 <= radius**2:
-                return vertex
-        return None
+        return next((v for v, (x, y) in self.positions.items()
+                     if math.hypot(pos[0] - x, pos[1] - y) <= self.node_radius + 6), None)
 
     def set_start(self, vertex):
-        if self.running or vertex == self.start:
-            return
-        self.start = vertex
-        self.reset_result()
+        if not self.running and vertex != self.start:
+            self.start = vertex
+            self.reset_result()
 
     def handle_events(self):
-        mouse_pos = self.to_virtual(pygame.mouse.get_pos())
         idle = not self.running
+        mouse = self.to_virtual(pygame.mouse.get_pos())
         for button in self.buttons:
-            button.update(mouse_pos, enabled=idle)
-        self.map_control.update(mouse_pos, enabled=idle)
-
+            button.update(mouse, idle)
+        self.map_control.update(mouse, idle)
         for event in pygame.event.get():
-            if event.type == pygame.QUIT:
+            if event.type == pygame.QUIT or (event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE):
                 return False
-            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                return False
-
-            mouse_event = event.type in (
-                pygame.MOUSEBUTTONDOWN,
-                pygame.MOUSEBUTTONUP,
-            )
-            virtual_pos = self.to_virtual(event.pos) if mouse_event else None
-
-            selected_map = (
-                self.map_control.clicked(event, virtual_pos) if idle else None
-            )
-            if selected_map is not None and selected_map != self.map_name:
-                self.load_map(selected_map)
+            if self.running:
                 continue
-
-            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and idle:
-                vertex = self.node_at(virtual_pos)
-                if vertex is not None:
-                    self.set_start(vertex)
-                    continue
-
-            if self.play_button.clicked(event, virtual_pos):
+            pos = self.to_virtual(event.pos) if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP) else None
+            selected = self.map_control.clicked(event, pos) if idle else None
+            if selected and selected != self.map_name:
+                self.load_map(selected)
+            elif self.play_button.clicked(event, pos) or (event.type == pygame.KEYDOWN and event.key == pygame.K_SPACE and idle):
                 self.start_run()
-            elif self.reset_button.clicked(event, virtual_pos):
+            elif self.reset_button.clicked(event, pos):
                 self.reset_result()
-            elif (
-                event.type == pygame.KEYDOWN
-                and event.key == pygame.K_SPACE
-                and idle
-            ):
-                self.start_run()
-
+            elif idle and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                vertex = self.node_at(pos)
+                if vertex:
+                    self.set_start(vertex)
         return True
+
+    @property
+    def current_city(self):
+        return self.travel_route[self.arrived_index]
+
+    def active_edge(self):
+        if self.animation_at is None:
+            return None
+        return tuple(sorted(self.travel_route[self.arrived_index:self.arrived_index + 2]))
+
+    def _edge_list(self):
+        return [(a, b, weight, tuple(sorted((a, b)))) for a in self.vertices
+                for b, weight in self.graph[a].items() if a < b]
+
+    def draw_graph_area(self):
+        draw_card(self.screen, self.map_rect)
+        x, y = self.map_rect.x + 24, self.map_rect.y + 20
+        draw_text(self.screen, self.config["title"], self.font_section, TEXT, (x, y))
+        draw_text(self.screen, self.config["subtitle"], self.font_small, MUTED, (x, y + 29))
+        completed = route_edges(self.travel_route[:self.arrived_index + 1])
+        active = self.active_edge()
+        edges = self._edge_list()
+        # Draw the available graph first, so crossings never erase the route.
+        for a, b, _, _ in edges:
+            pygame.draw.line(self.screen, EDGE, self.positions[a], self.positions[b], 1)
+        for a, b, _, key in edges:
+            if key in completed or key == active:
+                pygame.draw.line(self.screen, TEXT if key in completed else MUTED,
+                                 self.positions[a], self.positions[b], 4 if key in completed else 2)
+        for a, b, weight, key in edges:
+            p, q = self.positions[a], self.positions[b]
+            mid = ((p[0] + q[0]) // 2, (p[1] + q[1]) // 2)
+            emphasized = (key == active or self.map_name == "brute_force"
+                          or (self.result is not None and key in completed))
+            label = self.font_edge.render(str(weight), True, TEXT if emphasized else FAINT)
+            rect = label.get_rect(center=mid).inflate(8, 2)
+            pygame.draw.rect(self.screen, WHITE, rect)
+            self.screen.blit(label, label.get_rect(center=mid))
+        order = {}
+        for index, vertex in enumerate(self.travel_route[:self.arrived_index + 1]):
+            order[vertex] = index + 1
+        for vertex, pos in self.positions.items():
+            current = vertex == self.current_city
+            pygame.draw.circle(self.screen, WHITE, pos, self.node_radius)
+            pygame.draw.circle(self.screen, TEXT if current else MUTED, pos, self.node_radius, 3 if current else 1)
+            if vertex == self.start:
+                pygame.draw.circle(self.screen, BORDER, pos, self.node_radius + 5, 1)
+            draw_text(self.screen, vertex, self.font_node_active if current else self.font_node,
+                      MUTED if self.running and self.map_name == "dijkstra" and not current else TEXT,
+                      pos, "center")
+            if vertex in order and self.phase != "idle":
+                badge = pygame.Rect(pos[0] + self.node_radius - 5, pos[1] - self.node_radius - 6, 20, 19)
+                draw_card(self.screen, badge, TEXT)
+                draw_text(self.screen, order[vertex], self.font_tiny, WHITE, badge.center, "center")
+        if active:
+            a, b = self.travel_route[self.arrived_index:self.arrived_index + 2]
+            p, q = self.positions[a], self.positions[b]
+            t = self.segment_fraction
+            pos = (round(p[0] + (q[0] - p[0]) * t), round(p[1] + (q[1] - p[1]) * t))
+            pygame.draw.circle(self.screen, WHITE, pos, 9)
+            pygame.draw.circle(self.screen, TEXT, pos, 6)
+        legend_y = self.map_rect.bottom - 24
+        pygame.draw.line(self.screen, EDGE, (x, legend_y), (x + 24, legend_y), 1)
+        draw_text(self.screen, "Disponível", self.font_tiny, MUTED, (x + 32, legend_y), "midleft")
+        pygame.draw.line(self.screen, TEXT, (x + 140, legend_y), (x + 164, legend_y), 4)
+        draw_text(self.screen, "Percorrido", self.font_tiny, MUTED, (x + 172, legend_y), "midleft")
+        pygame.draw.circle(self.screen, TEXT, (x + 300, legend_y), 5)
+        draw_text(self.screen, "Caixeiro", self.font_tiny, MUTED, (x + 314, legend_y), "midleft")
+
+    def visit_chips(self):
+        route = self.travel_route
+        area = self.visits_rect
+        # All physical visits remain visible, including intermediate cities and returns.
+        for chip_width in (67, 60, 54, 48):
+            columns = max(1, (area.w - 40) // (chip_width + 6))
+            rows = math.ceil(len(route) / columns)
+            if rows <= 2:
+                break
+        chip_height = min(32, (area.h - 62) // max(1, rows) - 5)
+        return [(pygame.Rect(area.x + 20 + (i % columns) * (chip_width + 6),
+                             area.y + 50 + (i // columns) * (chip_height + 5), chip_width, chip_height), v)
+                for i, v in enumerate(route)]
+
+    def draw_visits(self):
+        draw_card(self.screen, self.visits_rect)
+        x, y = self.visits_rect.x + 20, self.visits_rect.y + 15
+        draw_text(self.screen, "Ordem das visitas", self.font_section, TEXT, (x, y))
+        draw_text(self.screen, "Percurso pelas arestas · inclui retornos", self.font_tiny, MUTED,
+                  (self.visits_rect.right - 20, y + 6), "topright")
+        for i, (rect, vertex) in enumerate(self.visit_chips()):
+            current = i == self.arrived_index
+            draw_card(self.screen, rect, TEXT if current else WHITE)
+            draw_text(self.screen, f"{i + 1:02}", self.font_tiny, WHITE if current else FAINT,
+                      (rect.x + 7, rect.centery), "midleft")
+            draw_text(self.screen, vertex, self.font_medium, WHITE if current else TEXT,
+                      (rect.right - 9, rect.centery), "midright")
+
+    def panel_text(self, text, y, font=None, color=TEXT, max_lines=3):
+        font = font or self.font_body
+        lines = wrap_text(text, font, self.content_width)
+        for i, line in enumerate(lines[:max_lines]):
+            draw_text(self.screen, line, font, color, (self.content_x, y + i * 23))
+        return y + min(len(lines), max_lines) * 23
+
+    def draw_panel(self):
+        draw_card(self.screen, self.panel_rect)
+        x, w = self.content_x, self.content_width
+        self.panel_text("Cálculos", 170, self.font_section)
+        label = "Custo total" if self.result else "Menor custo encontrado" if self.map_name == "brute_force" else "Custo acumulado"
+        self.panel_text(label, 208, self.font_small, MUTED)
+        cost = self.best_cost if self.map_name == "brute_force" else self.current_cost
+        draw_text(self.screen, cost_text(cost), self.font_value, TEXT, (x, 228))
+        draw_text(self.screen, f"Início: {self.start}", self.font_medium, MUTED,
+                  (x + w, 257), "midright")
+        for button in self.buttons:
+            button.enabled = not self.running
+        self.play_button.label = "Executando…" if self.running else "Executar"
+        self.play_button.draw(self.screen, self.font_tab)
+        self.reset_button.draw(self.screen, self.font_small)
+        pygame.draw.line(self.screen, BORDER, (x, 368), (x + w, 368))
+        self.panel_text("ETAPA ATUAL", 386, self.font_tiny, MUTED)
+        end = self.panel_text(self.status, 412, self.font_section, max_lines=2)
+        self.panel_text(self.step_detail, end + 8, self.font_small, MUTED, max_lines=3)
+        if self.current_cost is not None and self.map_name == "brute_force":
+            self.panel_text(f"Custo da rota: {cost_text(self.current_cost)}", 548, self.font_medium)
+        progress = self.evaluated / self.total if self.total else 0
+        pygame.draw.rect(self.screen, ACTIVE, (x, 590, w, 5))
+        pygame.draw.rect(self.screen, TEXT, (x, 590, round(w * progress), 5))
+        unit = "rotas avaliadas" if self.map_name == "brute_force" else "trechos calculados"
+        self.panel_text(f"{self.evaluated}/{self.total} {unit}", 605, self.font_tiny, MUTED)
+        self.panel_text("CÁLCULOS RECENTES", 648, self.font_tiny, MUTED)
+        if not self.history:
+            self.panel_text("Aguardando execução.", 686, self.font_small, MUTED)
+        for i, (label, value) in enumerate(self.history[-4:][::-1]):
+            row = pygame.Rect(x - 8, 680 + i * 39, w + 16, 36)
+            if i == 0:
+                pygame.draw.rect(self.screen, ACTIVE, row)
+            # Reserve a fixed column for right-aligned costs.
+            font = self.font_small
+            while font.size(label)[0] > w - 65 and len(label) > 1:
+                label = label[:-2].rstrip("…") + "…"
+            draw_text(self.screen, label, font, TEXT if i == 0 else MUTED, (x, row.centery), "midleft")
+            draw_text(self.screen, cost_text(value), self.font_medium, TEXT, (x + w, row.centery), "midright")
+        elapsed = time.perf_counter() - self.started_at if self.running else self.elapsed
+        draw_text(self.screen, f"Tempo da demonstração: {elapsed:.1f} s", self.font_tiny, MUTED, (x, 865))
 
     def draw(self):
         self.screen.fill(BACKGROUND)
+        draw_text(self.screen, "Problema do Caixeiro Viajante", self.font_title, TEXT, (24, 22))
+        self.map_control.draw(self.screen, self.font_tab)
+        draw_text(self.screen, "DEMONSTRAÇÃO DE GRAFOS", self.font_tiny, MUTED,
+                  (self.width - 24, 112), "midright")
         self.draw_graph_area()
-        self.draw_header()
+        self.draw_visits()
         self.draw_panel()
-        self.draw_footer()
-        scaled = pygame.transform.smoothscale(self.screen, self.display.get_size())
-        self.display.blit(scaled, (0, 0))
+        draw_text(self.screen, "Clique em uma cidade para definir o início   ·   ESPAÇO executa   ·   ESC sai",
+                  self.font_tiny, MUTED, (24, 922))
+        self.display.blit(pygame.transform.smoothscale(self.screen, self.display.get_size()), (0, 0))
         pygame.display.flip()
-
-    def draw_header(self):
-        pygame.draw.rect(self.screen, HEADER, (0, 0, WIDTH, HEADER_H))
-        pygame.draw.line(self.screen, BORDER, (0, HEADER_H), (WIDTH, HEADER_H), 1)
-
-        draw_text(self.screen, "Caixeiro Viajante", self.font_title, TEXT, (36, 15))
-        draw_text(
-            self.screen,
-            "Força bruta no mapa pequeno · Dijkstra no mapa grande",
-            self.font_subtitle,
-            MUTED,
-            (38, 56),
-        )
-        self.map_control.draw(self.screen, self.font_small)
-        self.draw_steps(WIDTH - 36, 43)
-
-    def draw_steps(self, x_right, center_y):
-        if self.map_name == "brute_force":
-            steps = [("1", "Força bruta"), ("2", "Resultado")]
-            if self.phase == "idle":
-                state = [0, 0]
-            elif self.phase == "brute":
-                state = [1, 0]
-            else:
-                state = [2, 2]
-        else:
-            steps = [("1", "Dijkstra"), ("2", "Rota"), ("3", "Resultado")]
-            if self.phase == "idle":
-                state = [0, 0, 0]
-            elif self.phase == "dijkstra":
-                state = [1, 1, 0]
-            else:
-                state = [2, 2, 2]
-
-        chips = []
-        for index, (number, label) in enumerate(steps):
-            text_w = self.font_small.size(label)[0]
-            width = 30 + text_w + 16
-            chips.append((width, number, label, state[index]))
-
-        total_w = sum(chip[0] for chip in chips) + 12 * (len(chips) - 1)
-        x = x_right - total_w
-        for width, number, label, st in chips:
-            rect = pygame.Rect(x, center_y - 17, width, 34)
-            if st == 1:
-                bg, border, fg = (68, 68, 68), (232, 232, 232), TEXT
-            elif st == 2:
-                bg, border, fg = (242, 242, 242), (255, 255, 255), BACKGROUND
-            else:
-                bg, border, fg = (24, 24, 24), BORDER, MUTED
-            draw_glass(self.screen, rect, bg, 168 if st else 74, border)
-
-            marker_color = (10, 10, 10) if st == 2 else (218, 218, 218) if st == 1 else (84, 84, 84)
-            pygame.draw.rect(self.screen, marker_color, (x + 9, center_y - 10, 20, 20))
-            marker_text = BACKGROUND if st == 1 else TEXT
-            draw_text(self.screen, number, self.font_badge, marker_text, (x + 19, center_y), "center")
-            draw_text(self.screen, label, self.font_small, fg, (x + 38, center_y), "midleft")
-            x += width + 12
-
-    def draw_graph_area(self):
-        area = pygame.Rect(0, HEADER_H, PANEL_X, HEIGHT - HEADER_H)
-        pygame.draw.line(self.screen, BORDER, (PANEL_X - 1, area.top), (PANEL_X - 1, area.bottom), 1)
-
-        draw_text(self.screen, self.config["title"], self.font_section, TEXT, (36, 104))
-        draw_text(self.screen, self.config["subtitle"], self.font_tiny, MUTED, (38, 132))
-
-        self.draw_edges()
-        self.draw_arrows()
-        self.draw_edge_labels()
-        self.draw_nodes()
-        self.draw_legend()
-
-    def _edge_list(self):
-        edges = []
-        for a in self.vertices:
-            for b, weight in self.graph[a].items():
-                if a >= b:
-                    continue
-                key = tuple(sorted((a, b)))
-                edges.append((a, b, weight, key))
-        return edges
-
-    def draw_edges(self):
-        for a, b, _weight, key in self._edge_list():
-            start, end = self.positions[a], self.positions[b]
-            if key in self.current_edges:
-                pygame.draw.line(self.screen, YELLOW_DIM, start, end, 7)
-            if key in self.path_edges and self.map_name == "dijkstra" and self.running:
-                pygame.draw.line(self.screen, BLUE_DIM, start, end, 9)
-                pygame.draw.line(self.screen, BLUE, start, end, 4)
-            if key in self.best_edges:
-                pygame.draw.line(self.screen, GREEN_DIM, start, end, 11)
-                pygame.draw.line(self.screen, GREEN, start, end, 5)
-            else:
-                pygame.draw.line(self.screen, EDGE, start, end, 2)
-
-    def draw_edge_labels(self):
-        for a, b, weight, key in self._edge_list():
-            start, end = self.positions[a], self.positions[b]
-            mid = ((start[0] + end[0]) // 2, (start[1] + end[1]) // 2)
-            highlighted = (
-                key in self.best_edges
-                or key in self.path_edges
-                or key in self.current_edges
-            )
-            label = self.font_edge.render(str(weight), True, TEXT if highlighted else YELLOW)
-            if self.map_name == "dijkstra":
-                pill = label.get_rect(center=mid).inflate(6, 3)
-            else:
-                pill = label.get_rect(center=mid).inflate(14, 8)
-            draw_card(
-                self.screen,
-                pill,
-                (20, 20, 20),
-                border=True,
-                border_color=(230, 230, 230) if highlighted else BORDER,
-            )
-            self.screen.blit(label, label.get_rect(center=mid))
-
-    def draw_arrows(self):
-        if not self.result:
-            return
-        for a, b in pairwise(self.expanded_route):
-            self.draw_arrow_head(self.positions[a], self.positions[b], GREEN)
-
-    def draw_arrow_head(self, start, end, color, size=15):
-        dx, dy = end[0] - start[0], end[1] - start[1]
-        length = math.hypot(dx, dy)
-        if length < 1:
-            return
-        ux, uy = dx / length, dy / length
-        tip = (end[0] - ux * self.node_radius, end[1] - uy * self.node_radius)
-        base = (tip[0] - ux * size, tip[1] - uy * size)
-        px, py = -uy, ux
-        half = size * 0.62
-        pygame.draw.polygon(
-            self.screen,
-            color,
-            [
-                tip,
-                (base[0] + px * half, base[1] + py * half),
-                (base[0] - px * half, base[1] - py * half),
-            ],
-        )
-
-    def draw_nodes(self):
-        route_nodes = set(self.best_route) if self.best_route else set()
-        pulse = (math.sin(time.perf_counter() * 4.5) + 1) / 2
-
-        for vertex in self.vertices:
-            x, y = self.positions[vertex]
-            in_route = vertex in route_nodes
-
-            if in_route:
-                fill, border, fg = (246, 246, 246), (255, 255, 255), (8, 8, 8)
-            else:
-                fill, border, fg = NODE_FILL, NODE_BORDER, TEXT
-
-            if self.running and vertex == self.current_origin:
-                ring = self.node_radius + 6 + int(pulse * 5)
-                pygame.draw.circle(self.screen, BLUE, (x, y), ring, 3)
-            elif vertex == self.start:
-                pygame.draw.circle(self.screen, YELLOW, (x, y), self.node_radius + 7, 3)
-
-            pygame.draw.circle(self.screen, (0, 0, 0), (x + 2, y + 4), self.node_radius + 2)
-            pygame.draw.circle(self.screen, fill, (x, y), self.node_radius)
-            pygame.draw.circle(self.screen, border, (x, y), self.node_radius, 3)
-            draw_text(self.screen, vertex, self.font_node, fg, (x, y + 1), "center")
-
-            if vertex in self.visited_order:
-                self.draw_order_badge(x, y, self.visited_order[vertex])
-
-    def draw_order_badge(self, x, y, number):
-        width = self.badge_radius * 2 + 2
-        height = self.badge_radius * 2
-        bx = x + int(self.node_radius * 0.82)
-        by = y - int(self.node_radius * 0.82)
-        badge = pygame.Rect(bx - width // 2, by - height // 2, width, height)
-        draw_card(self.screen, badge, (224, 224, 224), border=True, border_color=TEXT)
-        draw_text(
-            self.screen,
-            str(number),
-            self.font_order,
-            BACKGROUND,
-            badge.center,
-            "center",
-        )
-
-    def draw_legend(self):
-        items = [
-            ("Início", YELLOW, "ring"),
-            ("Cidade", NODE_BORDER, "dot"),
-            (self.config["route_label"], GREEN, "dot"),
-        ]
-        if self.result:
-            items.append(("Ordem de visita", PURPLE, "badge"))
-
-        font = self.font_tiny
-        widths = [font.size(label)[0] + 40 for label, _, _ in items]
-        total = sum(widths) + 22 * (len(items) - 1)
-        x = GRAPH_CENTER[0] - total // 2
-
-        for (label, color, kind), width in zip(items, widths):
-            if kind == "ring":
-                pygame.draw.circle(self.screen, color, (x + 9, LEGEND_Y), 8, 2)
-            elif kind == "badge":
-                badge = pygame.Rect(x, LEGEND_Y - 9, 18, 18)
-                pygame.draw.rect(self.screen, color, badge)
-                draw_text(
-                    self.screen,
-                    "1",
-                    self.font_tiny,
-                    BACKGROUND,
-                    badge.center,
-                    "center",
-                )
-            else:
-                pygame.draw.circle(self.screen, color, (x + 9, LEGEND_Y), 7)
-            draw_text(self.screen, label, font, MUTED, (x + 24, LEGEND_Y), "midleft")
-            x += width + 22
-
-    def draw_panel(self):
-        draw_card(self.screen, (PANEL_X, PANEL_Y, PANEL_WIDTH, PANEL_HEIGHT), PANEL)
-
-        self.draw_section_title("CONTROLES", 124)
-        self.draw_start_card(148)
-        self.play_button.label = "Executando..." if self.running else "Iniciar execução"
-        self.play_button.draw(self.screen, self.font_section)
-        self.reset_button.draw(self.screen, self.font_small)
-
-        self.draw_divider(360)
-        self.draw_section_title("PROGRESSO", 372)
-        self.draw_progress_rows()
-        self.draw_status(510)
-
-        self.draw_divider(560)
-        self.draw_section_title("MÉTRICAS", 572)
-        self.draw_metrics(596)
-
-        self.draw_divider(714)
-        self.draw_section_title("RESULTADO", 726)
-        self.draw_result(752)
-
-    def draw_start_card(self, y):
-        rect = pygame.Rect(CONTENT_X, y, CONTENT_WIDTH, 66)
-        draw_card(self.screen, rect, CARD)
-        draw_text(self.screen, "CIDADE INICIAL", self.font_tiny, MUTED, (rect.x + 16, rect.y + 10))
-        draw_text(self.screen, self.start, self.font_metric_value, TEXT, (rect.x + 16, rect.y + 30))
-        draw_text(
-            self.screen,
-            "clique em outra cidade no grafo",
-            self.font_tiny,
-            FAINT,
-            (rect.right - 16, rect.y + 34),
-            "midright",
-        )
-
-    def draw_section_title(self, label, y):
-        pygame.draw.rect(self.screen, TEXT, (CONTENT_X, y + 3, 3, 16))
-        draw_text(self.screen, label, self.font_section, TEXT, (CONTENT_X + 14, y), "midleft")
-
-    def draw_divider(self, y):
-        pygame.draw.line(self.screen, BORDER, (CONTENT_X, y), (CONTENT_X + CONTENT_WIDTH, y), 1)
-
-    def draw_progress_rows(self):
-        if self.map_name == "brute_force":
-            self.draw_progress_row(
-                400,
-                "Força bruta",
-                f"{self.evaluated}/{self.total} permutações",
-                self.progress,
-                YELLOW,
-            )
-            self.draw_progress_row(
-                452,
-                "Caminhos mínimos",
-                "busca exaustiva (sem Dijkstra)",
-                1.0 if self.phase in ("brute", "done") else 0.0,
-                GREEN,
-            )
-        else:
-            self.draw_progress_row(
-                400,
-                "Dijkstra",
-                f"{min(self.evaluated, self.total)}/{self.total} trechos",
-                self.dijkstra_progress,
-                BLUE,
-            )
-            self.draw_progress_row(
-                452,
-                "Montagem da rota",
-                f"{min(self.evaluated, self.total)}/{self.total} cidades",
-                self.tour_progress,
-                PURPLE,
-            )
-
-    def draw_progress_row(self, y, label, value, progress, color):
-        draw_text(self.screen, label, self.font_small, TEXT, (CONTENT_X, y), "midleft")
-        draw_text(
-            self.screen,
-            value,
-            self.font_tiny,
-            MUTED,
-            (CONTENT_X + CONTENT_WIDTH, y),
-            "midright",
-        )
-        draw_progress_bar(self.screen, CONTENT_X, y + 20, CONTENT_WIDTH, 14, progress, color)
-
-    def draw_status(self, y):
-        pygame.draw.circle(self.screen, self.status_color, (CONTENT_X + 5, y), 4)
-        lines = wrap_text(self.status, self.font_small, CONTENT_WIDTH - 22)
-        for index, line in enumerate(lines[:2]):
-            draw_text(
-                self.screen,
-                line,
-                self.font_small,
-                self.status_color,
-                (CONTENT_X + 20, y + index * 21),
-                "midleft",
-            )
-
-    def draw_metrics(self, y):
-        edges = sum(len(neighbors) for neighbors in self.graph.values()) // 2
-        if self.map_name == "dijkstra":
-            path_label, path_value = "Tempo Dijkstra", f"{self.dijkstra_time:.4f} s"
-        else:
-            path_label, path_value = "Tempo caminhos", f"{self.shortest_path_time:.4f} s"
-        cards = [
-            ("Vértices", str(len(self.vertices)), BLUE),
-            ("Arestas", str(edges), BLUE),
-            ("Tempo total", f"{self.elapsed:.4f} s", PURPLE),
-            (path_label, path_value, PURPLE),
-        ]
-        card_w = (CONTENT_WIDTH - 14) // 2
-        card_h = 48
-        for index, (label, value, accent) in enumerate(cards):
-            col, row = index % 2, index // 2
-            rect = pygame.Rect(
-                CONTENT_X + col * (card_w + 14),
-                y + row * (card_h + 12),
-                card_w,
-                card_h,
-            )
-            draw_card(self.screen, rect, CARD)
-            pygame.draw.rect(
-                self.screen,
-                accent,
-                (rect.x, rect.y + 12, 3, card_h - 24),
-            )
-            draw_text(self.screen, label, self.font_tiny, MUTED, (rect.x + 14, rect.y + 7))
-            draw_text(self.screen, value, self.font_metric_value, TEXT, (rect.x + 14, rect.y + 24))
-
-    def _draw_route_lines(self, route, y, color, max_lines=2):
-        lines = wrap_route([str(vertex) for vertex in route], self.font_small, CONTENT_WIDTH)
-        if len(lines) > max_lines:
-            lines = lines[:max_lines]
-            lines[-1] += " …"
-        for index, line in enumerate(lines):
-            draw_text(self.screen, line, self.font_small, color, (CONTENT_X, y + index * 20))
-
-    def draw_result(self, y):
-        result = self.result
-        partial_route = self.best_route if (self.running and self.best_route) else None
-        partial_cost = self.best_cost if partial_route else None
-        dijkstra_partial = (
-            self.map_name == "dijkstra"
-            and self.running
-            and self.expanded_route
-            and self.current_cost is not None
-        )
-
-        if result:
-            label = (
-                "MENOR CUSTO TOTAL"
-                if self.map_name == "brute_force"
-                else "CUSTO TOTAL DA ROTA"
-            )
-            cost = result["cost"]
-            route = result["route"]
-            accent = GREEN
-        elif dijkstra_partial:
-            label = "CUSTO PARCIAL (Dijkstra)"
-            cost = self.current_cost
-            route = self.expanded_route
-            accent = BLUE
-        elif partial_route:
-            label = "MELHOR CUSTO PARCIAL"
-            cost = partial_cost
-            route = partial_route
-            accent = YELLOW
-        else:
-            draw_text(
-                self.screen,
-                "Clique em Iniciar execução para ver a rota.",
-                self.font_small,
-                MUTED,
-                (CONTENT_X, y + 25),
-            )
-            return
-
-        draw_text(self.screen, label, self.font_tiny, MUTED, (CONTENT_X, y))
-        draw_text(self.screen, f"{cost}", self.font_cost, accent, (CONTENT_X, y + 13))
-
-        if result:
-            if self.map_name == "brute_force":
-                detail = f"{result['evaluated']:,} permutações".replace(",", ".")
-            else:
-                detail = f"{result['steps']} trechos via Dijkstra"
-            draw_text(
-                self.screen,
-                detail,
-                self.font_tiny,
-                MUTED,
-                (CONTENT_X + CONTENT_WIDTH, y + 42),
-                "midright",
-            )
-
-        order_y = y + 58
-        draw_text(self.screen, "Ordem de visita:", self.font_tiny, MUTED, (CONTENT_X, order_y))
-        route_color = GREEN if result else accent
-        self._draw_route_lines(route, order_y + 19, route_color)
-
-        if result and self.expanded_route:
-            physical_y = order_y + 64
-            draw_text(
-                self.screen,
-                self.config["route_label"] + ":",
-                self.font_tiny,
-                MUTED,
-                (CONTENT_X, physical_y),
-            )
-            self._draw_route_lines(self.expanded_route, physical_y + 18, TEXT, max_lines=1)
-
-    def draw_footer(self):
-        draw_text(
-            self.screen,
-            "Clique em uma cidade para escolher o início · ESPAÇO inicia · Reiniciar limpa o resultado · ESC sai",
-            self.font_tiny,
-            FAINT,
-            (36, HEIGHT - 24),
-        )
 
     def run(self):
         running = True
@@ -1073,7 +521,6 @@ class App:
             self.process_updates()
             self.draw()
             self.clock.tick(60)
-
         pygame.quit()
 
 
